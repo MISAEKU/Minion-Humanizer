@@ -31,17 +31,6 @@ public enum TargetKind
     /// 所以它没有可硬校验的归属信号，只能"特征匹配 + 距离"再叠加跟随判据。
     /// </summary>
     ChocoboPartner,
-
-    /// <summary>
-    /// 召唤师的宝石兽（红/翠/黄）。对象表里是 <b>BattleNpc</b>，
-    /// 没有 <c>Companion-&gt;Owner</c>，但 <b>OwnerId 就是主人的 ContentId</b>，归属可硬校验。
-    /// </summary>
-    Carbuncle,
-
-    /// <summary>
-    /// 学者的小仙女。与宝石兽同属"玩家召唤出来的 NPC"，归属校验方式相同。
-    /// </summary>
-    Fairy,
 }
 
 public static class TargetKindExtensions
@@ -56,7 +45,7 @@ public static class TargetKindExtensions
     /// 骑乘中更是直接停掉整个 NPC 分支。所以这里不必再靠类别区分。
     /// </summary>
     public static bool AllowVisualPuppetry(this TargetKind kind)
-        => kind is TargetKind.Minion or TargetKind.ChocoboPartner or TargetKind.Carbuncle or TargetKind.Fairy;
+        => kind is TargetKind.Minion or TargetKind.ChocoboPartner;
 
     /// <summary>
     /// 是否允许被「表情 / 待机动作 / 播放速度」控制。
@@ -66,7 +55,7 @@ public static class TargetKindExtensions
     /// 跟宠坐骑仍然排除：它本质是坐骑，锁住动画会影响骑乘。
     /// </summary>
     public static bool AllowAnimationControl(this TargetKind kind)
-        => kind is TargetKind.Minion or TargetKind.ChocoboPartner or TargetKind.Carbuncle or TargetKind.Fairy;
+        => kind is TargetKind.Minion or TargetKind.ChocoboPartner;
 
     public static string DisplayName(this TargetKind kind)
         => kind switch
@@ -74,8 +63,6 @@ public static class TargetKindExtensions
             TargetKind.Minion         => "宠物",
             TargetKind.FollowMount    => "跟宠坐骑",
             TargetKind.ChocoboPartner => "陆行鸟搭档",
-            TargetKind.Carbuncle   => "宝石兽",
-            TargetKind.Fairy       => "小仙女",
             _                          => "未知",
         };
 }
@@ -118,10 +105,7 @@ public readonly unsafe struct CompanionHandle
 /// 这里是最关键的安全边界：
 ///  · <b>宠物</b>：ObjectKind.Companion 且 Owner 指向本地玩家（别人的宠物一律不碰）；
 ///  · <b>跟宠坐骑</b>：同上，但归属另作标记，视觉修正会排除它；
-///  · <b>召唤物</b>（宝石兽 / 小仙女）：也是 NPC 类 actor（BattleNpc），没有 <c>Companion-&gt;Owner</c>，
-///    但 <b><c>IGameObject.OwnerId</c> 存的就是主人的 ContentId</b> —— 归属可以<b>硬校验</b>，
-///    不依赖距离，也<b>绝不会碰到别人的召唤物</b>；
-///  · <b>陆行鸟搭档</b>：同样是 BattleNpc，但 <b>OwnerId 里不是主人 ContentId</b>，
+///  · <b>陆行鸟搭档</b>：NPC 类 actor（BattleNpc），<b>OwnerId 里不是主人 ContentId</b>，
 ///    没有可硬校验的归属信号 → 只能用"名字/数据 ID + 距离"做特征匹配。
 ///    ⚠️ 多人场景下会碰到别人的陆行鸟，这是已知且当前接受的取舍。默认关闭。
 /// </summary>
@@ -197,12 +181,6 @@ public sealed class CompanionFinder(IObjectTable objectTable, IPlayerState playe
         if (playerAddress == nint.Zero)
             yield break;
 
-        // 召唤物的归属靠它比对。
-        // ⚠️ `IGameObject.OwnerId` 返回的是**主人的 GameObjectId**（实测确认，不是 ContentId）。
-        // ContentId 一并取出来，只用于诊断显示。
-        var playerGameObjectId = player.GameObjectId;
-        var myContentId        = _playerState.ContentId;
-
         var chocoboSettings = configuration.SettingsFor(TargetKind.ChocoboPartner) as ChocoboSettings;
 
         // ⚠️ 铁律：骑乘中一律不碰任何 NPC 类目标。
@@ -255,32 +233,12 @@ public sealed class CompanionFinder(IObjectTable objectTable, IPlayerState playe
                 continue;
             }
 
-            // ── 召唤物（宝石兽 / 小仙女）──
-            //
-            // ⚠️ 它们虽然是 NPC 类 actor，但 `IGameObject.OwnerId` 存的是**主人的 ContentId**，
-            // 所以归属可以**硬校验**——不像陆行鸟那样只能靠"名字 + 距离"猜，
-            // 也因此**绝对不会碰到别人的召唤物**。
-            // 名字关键字只用来区分"是宝石兽还是小仙女"，不参与归属判断。
+            // ── 陆行鸟搭档：NPC 类 actor（BattleNpc / EventNpc）──
             if (obj.ObjectKind is not (DalamudObjectKind.BattleNpc or DalamudObjectKind.EventNpc))
                 continue;
 
             if (obj.IsDead)
                 continue;
-
-            // ── 召唤物：OwnerId 硬校验归属，名字关键字只用来分类 ──
-            //
-            // ⚠️ 实测（诊断文件 last-diag.txt）：`IGameObject.OwnerId` 对召唤物返回的是
-            // **主人的 GameObjectId**，**不是 ContentId**。
-            //   宝石兽 OwnerId=268884887 ＝ 本地玩家 GameObjectId=268884887
-            // 之前拿 ContentId 比对，恒不相等 → 召唤物永远被跳过（症状：完全没反应）。
-            var summonKind = ClassifySummon(obj.Name.TextValue, configuration);
-            if (summonKind != TargetKind.Any)
-            {
-                if (playerGameObjectId != 0 && obj.OwnerId == playerGameObjectId)
-                    yield return new CompanionHandle(address, obj.ObjectIndex, obj.Name.TextValue, summonKind);
-
-                continue;
-            }
 
             // ── 陆行鸟搭档：没有硬归属信号，靠特征匹配 + 跟随分级 ──
             if (chocoboSettings is null || !chocoboSettings.Enabled)
@@ -321,26 +279,19 @@ public sealed class CompanionFinder(IObjectTable objectTable, IPlayerState playe
 
     /// <summary>
     /// 生成一份「识别诊断」：把身边每个 NPC 类 actor 逐条列出，
-    /// 并标出它**卡在哪一步**（类型 / 已启用 / 关键字 / 距离 / 归属）。
+    /// 并标出它**卡在哪一步**（类型 / 已启用 / 关键字 / 距离）。
     ///
-    /// 用途：召唤物没生效时，能一眼看出是名字没匹配、开关没开、还是 <c>OwnerId</c> 对不上。
+    /// 用途：陆行鸟搭档之类没生效时，能一眼看出是名字没匹配、开关没开还是距离太远。
     /// </summary>
     public string BuildRecognitionReport(Configuration configuration)
     {
         var sb = new StringBuilder();
 
-        var player       = _objectTable.LocalPlayer;
-        var myContentId  = _playerState.ContentId;
-        var playerGameObjectId = player?.GameObjectId ?? 0;
-        var chocobo      = configuration.SettingsFor(TargetKind.ChocoboPartner) as ChocoboSettings;
-        var carbuncle    = configuration.SettingsFor(TargetKind.Carbuncle);
-        var fairy        = configuration.SettingsFor(TargetKind.Fairy);
+        var player  = _objectTable.LocalPlayer;
+        var chocobo = configuration.SettingsFor(TargetKind.ChocoboPartner) as ChocoboSettings;
 
         sb.AppendLine($"本地玩家：{(player is null ? "（无）" : $"GameObjectId={player.GameObjectId}")}");
-        sb.AppendLine($"我的 ContentId：{myContentId}（仅供参照，归属比对用的是 GameObjectId）");
         sb.AppendLine($"陆行鸟：启用={chocobo?.Enabled} 关键字=[{(chocobo is null ? "" : string.Join("|", chocobo.Keywords))}] 数据ID={chocobo?.TargetDataId} 距离≤{chocobo?.MaxDistance:0.#}");
-        sb.AppendLine($"宝石兽：启用={carbuncle?.Enabled} 关键字=[{(carbuncle is null ? "" : string.Join("|", carbuncle.Keywords))}]");
-        sb.AppendLine($"小仙女：启用={fairy?.Enabled} 关键字=[{(fairy is null ? "" : string.Join("|", fairy.Keywords))}]");
         sb.AppendLine();
         sb.AppendLine("—— 身边的 NPC 类 actor ——");
 
@@ -368,25 +319,20 @@ public sealed class CompanionFinder(IObjectTable objectTable, IPlayerState playe
             var dz = a.Z - playerPos.Z;
             var distance = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
 
-            var hitCarb = carbuncle is { Enabled: true } && carbuncle.Matches(obj.Name.TextValue);
-            var hitFairy = fairy is { Enabled: true } && fairy.Matches(obj.Name.TextValue);
-            var hitBird  = chocobo is { Enabled: true }
-                        && (chocobo.TargetDataId != 0 && obj.BaseId == chocobo.TargetDataId || chocobo.Matches(obj.Name.TextValue));
-            // ⚠️ 归属比对的基准是 GameObjectId，不是 ContentId（实测：OwnerId 就是它）。
-            var ownerOk  = playerGameObjectId != 0 && obj.OwnerId == playerGameObjectId;
+            var hitBird = chocobo is { Enabled: true }
+                       && (chocobo.TargetDataId != 0 && obj.BaseId == chocobo.TargetDataId || chocobo.Matches(obj.Name.TextValue));
 
             // 只把"有希望"的挑出来，省得刷屏。
-            if (!hitCarb && !hitFairy && !hitBird && distance > 25f)
+            if (!hitBird && distance > 25f)
                 continue;
 
-            var verdict = hitCarb ? (ownerOk ? "★宝石兽·会处理" : "宝石兽名但 OwnerId 不是你 → 跳过")
-                          : hitFairy ? (ownerOk ? "★小仙女·会处理" : "小仙女名但 OwnerId 不是你 → 跳过")
-                          : hitBird ? (distance <= chocobo!.MaxDistance ? "★陆行鸟·会处理" : "陆行鸟名但太远 → 跳过")
-                          : "（未匹配任何关键字）";
+            var verdict = hitBird
+                ? (distance <= chocobo!.MaxDistance ? "★陆行鸟·会处理" : "陆行鸟名但太远 → 跳过")
+                : "（未匹配任何关键字）";
 
             sb.AppendLine($"· {obj.Name.TextValue}｜{obj.ObjectKind}｜ID={obj.BaseId}｜{distance:0.0} yalm"
                         + $"｜OwnerId={obj.OwnerId}｜跟随={obj.TargetObjectId}"
-                        + (hitCarb ? "｜[宝石兽关键字]" : hitFairy ? "｜[小仙女关键字]" : hitBird ? "｜[陆行鸟关键字]" : "")
+                        + (hitBird ? "｜[陆行鸟关键字]" : "")
                         + $"｜{verdict}");
 
             if (++count >= 25)
@@ -397,21 +343,5 @@ public sealed class CompanionFinder(IObjectTable objectTable, IPlayerState playe
             sb.AppendLine("（身边 25 yalm 内没有匹配的 NPC 类 actor）");
 
         return sb.ToString();
-    }
-
-    /// <summary>按名字关键字判断这是哪一类召唤物（只分类，不判归属）。</summary>
-    private static TargetKind ClassifySummon(string objectName, Configuration configuration)
-    {
-        if (configuration.Carbuncle is { Enabled: true } carbuncle
-            && carbuncle.Matches(objectName)
-            && carbuncle.AllowsName(objectName))
-            return TargetKind.Carbuncle;
-
-        if (configuration.Fairy is { Enabled: true } fairy
-            && fairy.Matches(objectName)
-            && fairy.AllowsName(objectName))
-            return TargetKind.Fairy;
-
-        return TargetKind.Any;
     }
 }

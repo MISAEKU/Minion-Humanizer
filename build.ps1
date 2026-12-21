@@ -16,7 +16,7 @@
     用法：
       ./build.ps1                     # Release 构建
       ./build.ps1 -Configuration Debug
-      ./build.ps1 -Zip                # 额外打包 dist/MinionHumanizer.zip，用于自建 Dalamud 仓库
+      ./build.ps1 -Zip                # 额外打包 dist/MinionHumanizer.zip
 #>
 [CmdletBinding()]
 param(
@@ -123,39 +123,5 @@ if ($Zip) {
     Write-Host "    把它的下载地址填进 repo.json 的 DownloadLinkInstall / Update。" -ForegroundColor Yellow
 }
 
-# ── 5) 保证「启动游戏时自动加载」────────────────────────────────────
-# Dalamud 只会自动加载**同时**满足下面两个条件的本地插件：
-#   · DevPluginLoadLocations 里有这个 dll，且 IsEnabled = true
-#   · DevPluginSettings[<该 dll 路径>].StartOnBoot = true
-# 缺任何一条，游戏启动时就得手動去 /xlplugins 点一次。
-# 这两处都在 %APPDATA%\XIVLauncherCN\dalamudConfig.json 里，改它必须**游戏未运行**。
-$autoLoadPy     = Join-Path $env:USERPROFILE '.workbuddy\binaries\python\envs\default\Scripts\python.exe'
-$autoLoadScript = Join-Path $root 'tools\ensure_autoload.py'
-
-# Python 子进程输出是 UTF-8，而 PowerShell 5.1 默认按 GBK 解码子进程输出 →
-# 中文提示会变成乱码。先把控制台输出编码统一切到 UTF-8。
-try {
-    $OutputEncoding = [System.Text.Encoding]::UTF8
-    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-} catch {
-    # 某些宿主环境不允许改控制台编码，失败不影响功能
-}
-
-Write-Host "==> 校验「启动游戏自动加载」配置" -ForegroundColor Cyan
-if ((Test-Path $autoLoadPy) -and (Test-Path $autoLoadScript)) {
-    & $autoLoadPy $autoLoadScript --plugin $distDir
-    if ($LASTEXITCODE -eq 3) {
-        Write-Host "    游戏正在运行，配置没改 —— Dalamud 退出时会用内存里的旧值覆盖磁盘。" -ForegroundColor Yellow
-        Write-Host "    退出游戏后重新构建一次即可（或手动执行 autoload.cmd）。" -ForegroundColor Yellow
-    }
-} else {
-    Write-Host "    跳过：找不到 python（$autoLoadPy）" -ForegroundColor Yellow
-    Write-Host "    需要时手动执行： autoload.cmd" -ForegroundColor Yellow
-}
-
 Write-Host ""
-Write-Host "完成。" -ForegroundColor Green
-Write-Host ""
-Write-Host "安装（国服 XIVLauncherCN）：" -ForegroundColor Yellow
-Write-Host "  开发插件位置与「启动自动加载」已由上面的步骤自动登记好，无需手动操作。" -ForegroundColor Yellow
-Write-Host "  下次启动游戏它会自己加载；控制台命令是 /mhuman（/minionhuman 亦可）。" -ForegroundColor Green
+Write-Host "Done. Output: dist/MinionHumanizer/" -ForegroundColor Green

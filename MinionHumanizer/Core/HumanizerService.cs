@@ -414,7 +414,6 @@ public sealed class HumanizerService : IDisposable
                 {
                     Snapshot = CompanionSnapshot.Capture(character, entityId),
                 };
-                tracked.SettleUntilFrame = _frame + SettleFramesFor(handle.Kind, _configuration);
                 _tracked[handle.Address] = tracked;
                 _log.Debug($"[MinionHumanizer] 开始跟踪 {handle.Kind.DisplayName()} {handle.Name}"
                          + $"（原始 ModelCharaId={tracked.Snapshot.ModelCharaId}）。");
@@ -619,30 +618,8 @@ public sealed class HumanizerService : IDisposable
     //  施加
     // ────────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// 新目标动手前要等的帧数。宠物 / 陆行鸟搭档是长期存在的稳定对象，返回 0（行为完全不变）。
-    /// 召唤物是刚被召唤出来的，给它一个可调的保护期（见 <c>SummonSettings.SettleFrames</c>）。
-    /// </summary>
-    private static int SettleFramesFor(TargetKind kind, Configuration configuration)
-        => kind is TargetKind.Minion or TargetKind.ChocoboPartner
-            ? 0
-            : Math.Clamp((configuration.SettingsFor(kind) as SummonSettings)?.SettleFrames ?? 0, 0, 1800);
-
     private unsafe void Apply(Tracked tracked, CompanionHandle handle, Character* playerCharacter)
     {
-        // ── 召唤物的"刚出生保护期"──
-        //
-        // 崩溃现场（dalamud.old.log，毫秒级）：
-        //   14:42:09.494  宝石兽的绘制对象刚创建（Penumbra Create CharacterBase model:411）
-        //   14:42:09.556  我们跟踪它
-        //   14:42:09.558  它的绘制对象已被重建成 model:0     ← 只隔 64 毫秒
-        //   14:42:10      崩溃
-        //
-        // 陆行鸟搭档从不崩，是因为它**早就存在**，从来不是刚出生的 actor。
-        // 这里给召唤物一个可调的等待，让它先把自己的资源加载完。
-        if (_frame < tracked.SettleUntilFrame)
-            return;
-
         // ── 快照污染警告（不阻断施加）──
         // 快照里 ModelCharaId == 0 表示它记的是"人类模型"，那不是"原样"。
         // ⚠️ 绝不能因此中断施加：之前这里直接 return，导致**每次重施都原地不动**，
@@ -690,28 +667,6 @@ public sealed class HumanizerService : IDisposable
         // 武器仅在显式开启且设计可用时写入（实验性）。
         ulong? mainHand = _configuration.ApplyWeapons && design is not null ? design.MainHand : null;
         ulong? offHand  = _configuration.ApplyWeapons && design is not null ? design.OffHand  : null;
-
-        // ── 召唤物（宝石兽 / 小仙女）一律【不装武器】──
-        //
-        // 崩溃现场日志（dalamud.old.log，毫秒级对齐）：
-        //   14:42:09.497  Penumbra: Reload Weapon drawData 槽0/1/2 → 武器 ID 全是 0
-        //   14:42:09.556  我们：开始跟踪 宝石兽(411)
-        //   14:42:09.556  Penumbra: Reload Weapon 槽0/1 → 4296999213   ← 我们写入的
-        //   14:42:09.558  Penumbra: Create CharacterBase model: 0       ← 变人
-        //   14:42:09.563  Loaded chara/equipment/e0205/e0205.imc ← Penumbra 集合
-        //   14:42:10      崩溃（UpdateResourceState 空句柄）
-        //
-        // 召唤物是 BattleNpc，本来就**没有武器概念**：原生状态下三个武器槽的 ID 全是 0。
-        // 硬塞一个人的武器进去等于逼游戏/ Penumbra 去加载一条本不该存在的资源链 ——
-        // 而宠物只有两个武器槽，所以它一直没事。
-        //
-        // 这是召唤物独有的最小改动，其余施加逻辑与 v1.9.3 保持一致。
-        var isSummon = tracked.Kind is TargetKind.Carbuncle or TargetKind.Fairy;
-        if (isSummon)
-        {
-            mainHand = null;
-            offHand  = null;
-        }
 
         // ── 关键：能就地刷新就绝不重建 ──
         //
@@ -765,7 +720,7 @@ public sealed class HumanizerService : IDisposable
             var ok = ModelWriter.WriteHuman(handle.Character, customize, equipment,
                 mainHand, offHand,
                 design?.HatVisible,
-                isSummon ? false : design?.WeaponVisible,
+                design?.WeaponVisible,
                 design?.VisorToggled);
 
             if (!ok)
@@ -1137,12 +1092,8 @@ public sealed class HumanizerService : IDisposable
 
         var (petIdle, petIdleId)         = _configuration.GetIdle(TargetKind.Minion);
         var (chocoboIdle, chocoboIdleId) = _configuration.GetIdle(TargetKind.ChocoboPartner);
-        var (carbIdle, carbIdleId)       = _configuration.GetIdle(TargetKind.Carbuncle);
-        var (fairyIdle, fairyIdleId)     = _configuration.GetIdle(TargetKind.Fairy);
         sb.AppendLine($"  宠物待机：{DescribeIdle(petIdle, petIdleId)}"
-                    + $"｜陆行鸟：{DescribeIdle(chocoboIdle, chocoboIdleId)}"
-                    + $"｜宝石兽：{DescribeIdle(carbIdle, carbIdleId)}"
-                    + $"｜小仙女：{DescribeIdle(fairyIdle, fairyIdleId)}");
+                    + $"｜陆行鸟：{DescribeIdle(chocoboIdle, chocoboIdleId)}");
 
         if (_tracked.Count == 0)
         {
@@ -1322,9 +1273,6 @@ public sealed class HumanizerService : IDisposable
 
         /// <summary>用户换了设计/来源，要求下一轮巡检重写一次（哪怕已经是人形）。</summary>
         public bool NeedsReapply;
-
-        /// <summary>召唤物"刚被召唤出来"的保护期：到这个帧号之前不许动手。</summary>
-        public int SettleUntilFrame;
 
         /// <summary>施加成功后又变回非人形（被游戏改回去）的次数，用于抖动告警与退避。</summary>
         public int Reverts;

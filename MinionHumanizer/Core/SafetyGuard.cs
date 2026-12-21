@@ -13,9 +13,7 @@ namespace MinionHumanizer.Core;
 ///
 /// 校验按 <see cref="TargetKind"/> 分派：
 ///   · 宠物 / 跟宠坐骑：走 Companion 结构 + <c>Owner</c> 校验；
-///   · 召唤物（宝石兽 / 小仙女）：NPC 类 actor，但 <b>OwnerId 就是主人的 ContentId</b>，
-///     用它做归属硬校验——比"名字 + 距离"可靠得多，不会碰到别人的召唤物；
-///   · 召唤物之外的陆行鸟搭档：<b>没有</b>这种硬信号，只能特征匹配 + 跟随判据。
+///   · 陆行鸟搭档：NPC 类 actor，<b>没有</b>硬归属信号，只能特征匹配 + 跟随判据。
 /// </summary>
 public sealed unsafe class SafetyGuard(IClientState clientState, ICondition condition, IObjectTable objectTable, IPlayerState playerState)
 {
@@ -27,8 +25,8 @@ public sealed unsafe class SafetyGuard(IClientState clientState, ICondition cond
     /// 我们把 actor 改成人类模型之后它们就不再可靠，重建期间甚至读不到。
     /// 于是每一次重施（切设计、点立即施加）都会被自己的校验拦下，表现为"改了没反应"。
     ///
-    /// <b>召唤物与陆行鸟搭档都没有这个问题</b>：它们不走 Companion 分支，只看类型 / 死亡状态，
-    /// 压根不读那两个字段——这正是"召唤物一切正常、只有宠物不行"的差异所在。
+    /// <b>陆行鸟搭档没有这个问题</b>：它不走 Companion 分支，只看类型 / 死亡状态，
+    /// 压根不读那两个字段。
     /// 所以这里采用同样的思路：<b>一旦跟踪成功并用 EntityId 二次确认，就不再重读它们</b>。
     /// 未跟踪的目标仍然走完整校验，陌生随从进不来，安全性不降。
     /// </summary>
@@ -76,9 +74,8 @@ public sealed unsafe class SafetyGuard(IClientState clientState, ICondition cond
 
         return handle.Kind switch
         {
-            TargetKind.Carbuncle or TargetKind.Fairy => CheckSummonTarget(handle, configuration),
-            TargetKind.ChocoboPartner               => CheckChocoboTarget(handle, configuration),
-            _                                        => CheckCompanionTarget(handle, configuration),
+            TargetKind.ChocoboPartner => CheckChocoboTarget(handle, configuration),
+            _                         => CheckCompanionTarget(handle, configuration),
         };
     }
 
@@ -108,45 +105,6 @@ public sealed unsafe class SafetyGuard(IClientState clientState, ICondition cond
 
         if (handle.Kind == TargetKind.Minion && handle.Companion->CompanionType != CompanionType.Companion)
             return Verdict.No("类型与记录不符（可能已被换成别的随从）");
-
-        return Verdict.Ok();
-    }
-
-    /// <summary>
-    /// 召唤物（宝石兽 / 小仙女）：NPC 类 actor，没有 <c>Companion-&gt;Owner</c> 可校验，
-    /// 但 <b><c>IGameObject.OwnerId</c> 存的就是主人的 ContentId</b>，所以归属可以硬校验。
-    ///
-    /// 这一道比"名字 + 距离"可靠得多：<b>别人的召唤物必然过不了</b>，
-    /// 不会发生"多人场景下误伤别人"这类事故。
-    /// </summary>
-    private Verdict CheckSummonTarget(CompanionHandle handle, Configuration configuration)
-    {
-        var settings = configuration.SettingsFor(handle.Kind);
-        if (settings is null || !settings.Enabled)
-            return Verdict.No($"未启用{handle.Kind.DisplayName()}拟人化");
-
-        var kind = handle.GameObject->ObjectKind;
-        if (kind is not (CsObjectKind.BattleNpc or CsObjectKind.EventNpc))
-            return Verdict.No($"拒绝：召唤物必须是 NPC 类 actor，当前是 {kind}");
-
-        var obj = _objectTable[handle.ObjectIndex];
-        if (obj is null || obj.Address != handle.Address)
-            return Verdict.No("对象已失效");
-
-        if (obj.IsDead)
-            return Verdict.No("目标已死亡");
-
-        // 归属硬校验。
-        // ⚠️ 实测：`IGameObject.OwnerId` 对召唤物返回的是**主人的 GameObjectId**，不是 ContentId。
-        var player = _objectTable.LocalPlayer;
-        if (player is null)
-            return Verdict.No("本地玩家尚未加载");
-
-        if (player.GameObjectId == 0)
-            return Verdict.No("读不到本地玩家的 GameObjectId，无法确认归属");
-
-        if (obj.OwnerId != player.GameObjectId)
-            return Verdict.No("拒绝：这个召唤物不属于你");
 
         return Verdict.Ok();
     }
@@ -206,7 +164,7 @@ public sealed unsafe class SafetyGuard(IClientState clientState, ICondition cond
             return Verdict.No("绘制尚未就绪");
 
         // 宠物专属：必须处于活动状态，且不是被安置在玩家身上。
-        // 召唤物是 NPC，没有这些字段——跳过。
+        // 陆行鸟搭档是 NPC，没有这些字段——跳过。
         // ⚠️ 这里<b>不能</b>对已跟踪目标也放宽。
         //
         // 上下坐骑时宠物处于「被安置在玩家身上」的状态，游戏不会绘制它——

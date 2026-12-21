@@ -29,7 +29,7 @@
   </Target>
 
   <PropertyGroup>
-    <Version>1.29.3.0</Version>
+    <Version>1.30.0.0</Version>
     <AssemblyName>MinionHumanizer</AssemblyName>
     <RootNamespace>MinionHumanizer</RootNamespace>
     <Nullable>enable</Nullable>
@@ -39,13 +39,13 @@
     <!-- 以下是会被 DalamudPackager 写进 MinionHumanizer.json 的字段 -->
     <Author>MISAEKU</Author>
     <Name>Minion Humanizer</Name>
-    <Punchline>把宠物变成可换装的人形，全程跟着你——独立实现，不碰同步工具。</Punchline>
-    <Description>把你自己召唤的宠物（minion）改成人类骨骼模型，于是 Glamourer 那套换装链路对它生效。
+    <Punchline>把宠物与陆行鸟搭档变成可换装的人形，全程跟着你——独立实现，不碰同步工具。</Punchline>
+    <Description>把你自己召唤的宠物（minion）与陆行鸟搭档改成人类骨骼模型，于是 Glamourer 那套换装链路对它生效。
 
-本插件的全部代码只做一件事：写 Companion 的 ModelContainer.ModelCharaId + CustomizeData + EquipmentModelIds，然后重建它的绘制对象。
+本插件的全部代码只做一件事：写目标 actor 的 ModelContainer.ModelCharaId + CustomizeData + EquipmentModelIds，然后重建它的绘制对象。
 
 安全设计：
-- 只处理 ObjectKind.Companion 且 Owner 是本地玩家的 actor，绝不触碰玩家/其他玩家；
+- 宠物只处理 ObjectKind.Companion 且 Owner 是本地玩家的 actor，陆行鸟搭档按名字/数据ID+距离特征匹配，绝不触碰玩家/其他玩家；
 - 不注册任何 IPC、不调用 Glamourer/Penumbra 的状态系统，所以没有任何外观数据会被同步工具看到或上传；
 - 不自己创建/持有/销毁任何原生对象，绘制对象始终由游戏拥有；
 - 重建分帧进行（DisableDraw → 等 IsReadyToDraw → EnableDraw → 等 DrawObject），带超时与失败自动还原；

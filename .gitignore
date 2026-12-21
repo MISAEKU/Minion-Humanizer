@@ -20,3 +20,4 @@ autoload.cmd
 remove-dev.cmd
 serve-repo.cmd
 package.cmd
+_re/

@@ -61,27 +61,11 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public Core.ChocoboSettings Chocobo { get; set; } = Core.ChocoboSettings.Default();
 
-    // ───────────────────────── 召唤物（宝石兽 / 小仙女）─────────────────────────
-
-    /// <summary>
-    /// 召唤师的红/翠/黄宝石兽。
-    /// 对象表里是 BattleNpc，<b>OwnerId 就是主人的 ContentId</b>，归属可以硬校验。
-    /// </summary>
-    public Core.SummonSettings Carbuncle { get; set; } = Core.SummonSettings.CarbuncleDefault();
-
-    /// <summary>
-    /// 学者的小仙女。
-    /// 对象表里是 BattleNpc，<b>OwnerId 就是主人的 ContentId</b>，归属可以硬校验。
-    /// </summary>
-    public Core.SummonSettings Fairy { get; set; } = Core.SummonSettings.FairyDefault();
-
     /// <summary>取某一类目标的设置；宠物走顶层字段（返回 null）。</summary>
     public Core.TargetSettings? SettingsFor(Core.TargetKind kind)
         => kind switch
         {
             Core.TargetKind.ChocoboPartner => Chocobo,
-            Core.TargetKind.Carbuncle      => Carbuncle,
-            Core.TargetKind.Fairy          => Fairy,
             _                               => null,
         };
 
@@ -173,13 +157,8 @@ public sealed class Configuration : IPluginConfiguration
         if (IdleTimelineId is < 0 or > ushort.MaxValue)
             IdleTimelineId = 0;
 
-        Chocobo   ??= Core.ChocoboSettings.Default();
-        Carbuncle ??= Core.SummonSettings.CarbuncleDefault();
-        Fairy     ??= Core.SummonSettings.FairyDefault();
-
+        Chocobo ??= Core.ChocoboSettings.Default();
         Chocobo.Sanitize();
-        Carbuncle.Sanitize();
-        Fairy.Sanitize();
     }
 
     // ── 以下 6 个方法是全插件唯一的"按类别取值"入口 ──
@@ -187,27 +166,21 @@ public sealed class Configuration : IPluginConfiguration
     // 其它模块一律通过它们拿 per-kind 的值，不直接读字段。
     // 因此**新增一类目标只需要在 SettingsFor 里加一个分支**，别处不用动。
 
-    /// <summary>取某个目标类别实际该用的设计（宠物与召唤物可以各选各的）。</summary>
+    /// <summary>取某个目标类别实际该用的设计（宠物与陆行鸟搭档可以各选各的）。</summary>
     public Guid GetDesignId(Core.TargetKind kind)
     {
-        var summon = SettingsFor(kind);
-
-        // 召唤物可以在自己那一页单独关掉"Glamourer 设计"（全局那个开关只管宠物与陆行鸟）。
-        // 返回空 GUID → 服务层自然回退到"照抄我自己"，不必在服务层加分支。
-        if (summon is Core.SummonSettings { UseGlamourer: false })
-            return Guid.Empty;
-
-        return summon is { UseOwnDesign: true } && summon.DesignId != Guid.Empty
-            ? summon.DesignId
+        var settings = SettingsFor(kind);
+        return settings is { UseOwnDesign: true } && settings.DesignId != Guid.Empty
+            ? settings.DesignId
             : GlamourerDesignId;
     }
 
     /// <summary>取某个目标类别实际该用的设计名（仅供显示）。</summary>
     public string GetDesignName(Core.TargetKind kind)
     {
-        var summon = SettingsFor(kind);
-        return summon is { UseOwnDesign: true } && summon.DesignName.Length > 0
-            ? summon.DesignName
+        var settings = SettingsFor(kind);
+        return settings is { UseOwnDesign: true } && settings.DesignName.Length > 0
+            ? settings.DesignName
             : GlamourerDesignName;
     }
 
@@ -215,9 +188,7 @@ public sealed class Configuration : IPluginConfiguration
     /// 取某个目标类别实际该用的视觉修正（贴地 / 缩放）。
     ///
     /// <para>
-    /// <b>召唤物一律启用</b>（不看它自己的 <c>UseVisual</c>）——
-    /// 那个开关缺省是 false，而它同时把<b>贴地补偿</b>一起挡掉了：
-    /// 补偿为 0 时绘制对象停在半空，走路就是浮的。所以这里对召唤物直接放行。
+    /// 宠物走顶层开关 <c>UseVisualCorrection</c>；陆行鸟搭档走自己那份 <c>TargetSettings.UseVisual</c>。
     /// </para>
     /// </summary>
     public bool GetVisualEnabled(Core.TargetKind kind)
@@ -227,19 +198,13 @@ public sealed class Configuration : IPluginConfiguration
         // 旧写法 `SettingsFor(kind) is not { UseVisual: false }` 依赖 null 模式匹配，
         // 而宠物走顶层字段（SettingsFor 返回 null）—— `null is not { ... }` 恒为 true，
         // 于是宠物被永久判定为"开视觉修正"，自己的开关形同虚设。
-        // 更糟的是 wantOffset 是"四类任一开启"的全局 OR：
-        // 宠物恒开 → 整个 OR 恒真 → 陆行鸟搭档自己设的 UseVisual=false 被架空，
-        // 表现就是「陆行鸟那边的视觉修正参数跑去影响宠物了」。
+        // 更糟的是 wantOffset 是"各类别任一开启"的全局 OR：
+        // 宠物恒开 → 整个 OR 恒真 → 陆行鸟搭档自己设的 UseVisual=false 被架空。
         //
         // 现在按类别显式判定，不再依赖 null 模式：
         //   · 宠物 / 跟宠坐骑 / Any → 顶层开关 UseVisualCorrection
-        //   · 召唤物（宝石兽/小仙女）→ 恒为 true（见上面注释：它们的开关缺省是 false，
-        //     且补偿为 0 会导致悬浮，所以历史上一律放行；本次保持该行为不变）
-        //   · 陆行鸟搭档等其余类别 → 各用各的 UseVisual
+        //   · 陆行鸟搭档 → 自己的 UseVisual
         var settings = SettingsFor(kind);
-
-        if (settings is Core.SummonSettings)
-            return true;   // 召唤物历史行为：恒开（补偿为 0 会悬浮，见上方注释）
 
         // 宠物与"不按类别过滤"的还原路径走顶层字段。
         if (settings is null)
@@ -259,9 +224,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>取某个目标类别实际该用的待机设置。</summary>
     public (Core.IdleMode Mode, int TimelineId) GetIdle(Core.TargetKind kind)
     {
-        var summon = SettingsFor(kind);
-        return summon is { UseOwnIdle: true }
-            ? (summon.IdleMode, summon.IdleTimelineId)
+        var settings = SettingsFor(kind);
+        return settings is { UseOwnIdle: true }
+            ? (settings.IdleMode, settings.IdleTimelineId)
             : (IdleMode, IdleTimelineId);
     }
 }

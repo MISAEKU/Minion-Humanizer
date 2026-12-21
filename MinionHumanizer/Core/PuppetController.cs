@@ -95,7 +95,7 @@ public sealed unsafe class PuppetController : IDisposable
     /// <summary>
     /// 闭环当前写入的 <c>DrawOffset.Y</c>（键 = 目标地址）。
     ///
-    /// <para>为什么不能是"原值 + 固定偏移"：实测（ground-trace.txt）召唤物<b>移动时</b>
+    /// <para>为什么不能是"原值 + 固定偏移"：实测（ground-trace.txt）目标<b>移动时</b>
     /// 游戏会额外叠加一个<b>恒定 +1.20</b> 的垂直抬升，把 DrawOffset 与 Position
     /// 两条通路全部顶掉（159 个移动帧里 158 个的"留存差"恰好 1.200），
     /// 而那个抬升<b>不经过 DrawOffset</b>（它全程稳定在我们写的值上）。
@@ -225,18 +225,13 @@ public sealed unsafe class PuppetController : IDisposable
         }
 
         // 视觉修正 / 待机是否"有需求"：逐类别问配置（新增类别时这里不用改）。
-        var wantOffset = VisualWanted(TargetKind.Minion)      || VisualWanted(TargetKind.ChocoboPartner)
-                      || VisualWanted(TargetKind.Carbuncle)   || VisualWanted(TargetKind.Fairy);
-        var wantScale  = ScaleWanted(TargetKind.Minion)       || ScaleWanted(TargetKind.ChocoboPartner)
-                      || ScaleWanted(TargetKind.Carbuncle)    || ScaleWanted(TargetKind.Fairy);
+        var wantOffset = VisualWanted(TargetKind.Minion) || VisualWanted(TargetKind.ChocoboPartner);
+        var wantScale  = ScaleWanted(TargetKind.Minion)  || ScaleWanted(TargetKind.ChocoboPartner);
 
-        // 待机按类别各取各的：四类目标可以配成不同的待机。
+        // 待机按类别各取各的：宠物与陆行鸟搭档可以配成不同的待机。
         var petIdle     = _configuration.GetIdle(TargetKind.Minion);
         var chocoboIdle = _configuration.GetIdle(TargetKind.ChocoboPartner);
-        var carbIdle    = _configuration.GetIdle(TargetKind.Carbuncle);
-        var fairyIdle   = _configuration.GetIdle(TargetKind.Fairy);
-        var wantIdle    = IdleWanted(petIdle) || IdleWanted(chocoboIdle)
-                      || IdleWanted(carbIdle)    || IdleWanted(fairyIdle);
+        var wantIdle    = IdleWanted(petIdle) || IdleWanted(chocoboIdle);
 
         if (!wantOffset && !wantScale && !wantIdle)
         {
@@ -268,7 +263,7 @@ public sealed unsafe class PuppetController : IDisposable
                 continue;
 
             // ⚠️ v1.29.2：这两个值**必须按 handle.Kind 逐类别取**，
-            // 不能用外层 wantOffset / wantScale 那个"四类任一开启"的全局 OR。
+            // 不能用外层 wantOffset / wantScale 那个"两类任一开启"的全局 OR。
             //
             // 旧代码 `if (wantOffset && allowVisual)` 的坑：wantOffset 是全局 OR，
             // 宠物侧一旦为 true（此前因 null 模式匹配恒为 true）整个 OR 恒真，
@@ -320,7 +315,7 @@ public sealed unsafe class PuppetController : IDisposable
                         // ── 闭环自适应：每帧按实测误差回灌 DrawOffset ──────────
                         //
                         // 为什么不能再用"原值 + 固定偏移"：
-                        //   召唤物<b>移动时</b>游戏会额外叠加恒定 +1.20 的垂直抬升，
+                        //   目标<b>移动时</b>游戏会额外叠加恒定 +1.20 的垂直抬升，
                         //   把 DrawOffset 与 Position 两条路全部顶掉；那个抬升又不经过
                         //   DrawOffset，所以固定偏移原理上就补不上（这正是前几版
                         //   "怎么调数值都还是浮"的真正原因，不是数值不够）。
@@ -799,7 +794,7 @@ public sealed unsafe class PuppetController : IDisposable
 
     /// <summary>
     /// 卸载路径专用的类别判断：只用对象类别粗分，不做归属判断。
-    /// NPC 类目标（陆行鸟 / 召唤物）共用同一套写入流程，这里统一按"陆行鸟"处理即可
+    /// NPC 类目标（陆行鸟搭档）的写入流程，这里统一按"陆行鸟"处理即可
     ///（per-kind 的值由配置查表，不依赖这个分类的精度）。
     /// </summary>
     private static TargetKind TargetKindOf(IGameObject obj)

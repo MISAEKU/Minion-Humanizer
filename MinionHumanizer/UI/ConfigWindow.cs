@@ -15,11 +15,11 @@ namespace MinionHumanizer.UI;
 /// 设置窗口。
 ///
 /// 信息架构：<b>一页只负责一个目标</b>。
-/// 以前所有设置混在"外观 / 姿态 / 安全"三页里，宠物和召唤物的选项互相穿插，
+/// 以前所有设置混在"外观 / 姿态 / 安全"三页里，宠物和陆行鸟搭档的选项互相穿插，
 /// 看不出父子关系。现在改成：
 ///   · 总览—— 开关、当前在处理谁、快捷操作；
 ///   · 宠物—— 宠物的外观 / 视觉修正 / 待机 / 表情，一页看全；
-///   · 陆行鸟搭档 / 宝石兽 / 小仙女 —— 同上，但各项独立配置；
+///   · 陆行鸟搭档 —— 同上，但各项独立配置；
 ///   · 高级—— 出问题时才需要动的参数。
 /// </summary>
 public sealed class ConfigWindow : Window
@@ -79,20 +79,6 @@ public sealed class ConfigWindow : Window
                 ImGui.EndTabItem();
             }
 
-            if (ImGui.BeginTabItem("宝石兽"))
-            {
-                ImGui.Spacing();
-                DrawNpcTargetPage(TargetKind.Carbuncle);
-                ImGui.EndTabItem();
-            }
-
-            if (ImGui.BeginTabItem("小仙女"))
-            {
-                ImGui.Spacing();
-                DrawNpcTargetPage(TargetKind.Fairy);
-                ImGui.EndTabItem();
-            }
-
             if (ImGui.BeginTabItem("高级"))
             {
                 ImGui.Spacing();
@@ -141,7 +127,7 @@ public sealed class ConfigWindow : Window
         }
 
         ImGui.TextWrapped(_configuration.Enabled
-            ? "已开启：宠物与（若已启用）陆行鸟搭档 / 召唤物会变成人形。"
+            ? "已开启：宠物与（若已启用）陆行鸟搭档会变成人形。"
             : "已关闭：正在把所有目标还原成原样。");
         EndGroup();
 
@@ -192,7 +178,7 @@ public sealed class ConfigWindow : Window
         var tracked = _service.DescribeTracked();
         if (tracked.Count == 0)
         {
-            ImGui.TextDisabled("（当前没有跟踪任何目标。召唤宠物 / 陆行鸟搭档 / 宝石兽 / 小仙女后才会出现。）");
+            ImGui.TextDisabled("（当前没有跟踪任何目标。召唤宠物 / 陆行鸟搭档后才会出现。）");
             return;
         }
 
@@ -216,17 +202,11 @@ public sealed class ConfigWindow : Window
     }
 
     /// <summary>
-    /// NPC 类目标页面（陆行鸟搭档 / 宝石兽 / 小仙女共用模板，功能与宠物页一致）。
-    ///
-    /// 三个页面只有「启用与识别」这一段不同（归属信号不同），其余三段完全共用。
+    /// 陆行鸟搭档页面（功能与宠物页一致，但各项独立配置）。
     /// </summary>
     private void DrawNpcTargetPage(TargetKind kind)
     {
-        if (kind == TargetKind.ChocoboPartner)
-            DrawChocoboEnableSection(kind);
-        else
-            DrawSummonEnableSection(kind);
-
+        DrawChocoboEnableSection(kind);
         DrawAppearanceSection(kind);
         DrawVisualSection(kind);
         DrawIdleSection(kind);
@@ -236,7 +216,7 @@ public sealed class ConfigWindow : Window
     /// <summary>
     /// 陆行鸟搭档的「启用与识别」区。
     ///
-    /// 搭档<b>没有</b>召唤物那种硬归属信号（OwnerId 里不是主人 ContentId），
+    /// 搭档<b>没有</b>可硬校验的归属信号（OwnerId 里不是主人 ContentId），
     /// 所以只能「名字/数据 ID + 距离」做特征匹配。
     /// </summary>
     private void DrawChocoboEnableSection(TargetKind kind)
@@ -289,138 +269,30 @@ public sealed class ConfigWindow : Window
         EndGroup();
     }
 
-    /// <summary>
-    /// 召唤物的"启用与识别"区。
-    ///
-    /// 归属是<b>硬校验</b>的：这类 NPC 的 <c>OwnerId</c> 就是主人的 ContentId，
-    /// 所以不需要（也不应该）让用户去填名字或数据 ID —— 特征匹配对所有人一视同仁，
-    /// 正是"多人场景下误伤别人"的根源。名字关键字只用来区分宝石兽 / 小仙女。
-    /// </summary>
-    private void DrawSummonEnableSection(TargetKind kind)
-    {
-        var s = _configuration.SettingsFor(kind) as SummonSettings;
-        if (s is null)
-            return;
-
-        BeginGroup("启用与识别",
-                   "召唤物在对象表里是 NPC（BattleNpc），没有 Companion 的 Owner 字段；"
-                 + "但 OwnerId 存的就是你的 GameObjectId，所以归属由插件硬校验，不会碰到别人的召唤物。");
-
-        var enabled = s.Enabled;
-        if (ImGui.Checkbox($"把{kind.DisplayName()}也变成人形", ref enabled))
-        {
-            s.Enabled = enabled;
-            _configuration.Save();
-            _service.RequestReapply($"切换{kind.DisplayName()}拟人化");
-        }
-
-        if (enabled && s.Keywords.Count == 0)
-            ImGui.TextColored(new Vector4(1f, 0.7f, 0.2f, 1f),
-                              "名字关键字是空的，插件认不出它 —— 请填回默认关键字。");
-
-        ImGui.SetNextItemWidth(320);
-        var keywords = s.NameKeywordList;
-        if (ImGui.InputTextWithHint($"##kw{kind}", "名字关键字，逗号分隔", ref keywords, 128))
-        {
-            s.NameKeywordList = keywords;
-            _configuration.Save();
-        }
-
-        ImGui.TextDisabled("归属判据：OwnerId == 你的 GameObjectId（硬校验），不需要距离条件。");
-
-        // ── 屏蔽换色变种 ──
-        ImGui.Spacing();
-        ImGui.Separator();
-        ImGui.TextUnformatted("换色变种");
-
-        var exact = s.OnlyExactName;
-        if (ImGui.Checkbox($"只处理本体，换色变种不处理##exact{kind}", ref exact))
-        {
-            s.OnlyExactName = exact;
-            _configuration.Save();
-            _service.RequestReapply($"切换{kind.DisplayName()}换色屏蔽");
-        }
-
-        ImGui.TextDisabled("默认开启。实测：宝石兽(411)、朝日小仙女(407) 变人+套 mod 正常；"
-                          + "换色的绿宝石兽(409) 会让游戏崩溃，所以按名字精确匹配把变种挡在外面。");
-
-        ImGui.SetNextItemWidth(320);
-        var baseNames = s.BaseNames;
-        if (ImGui.InputTextWithHint($"##base{kind}", "本体名字，逗号分隔（精确匹配）", ref baseNames, 128))
-        {
-            s.BaseNames = baseNames;
-            _configuration.Save();
-        }
-
-        ImGui.SetNextItemWidth(320);
-        var blocked = s.BlockedNames;
-        if (ImGui.InputTextWithHint($"##blk{kind}", "额外屏蔽的名字，逗号分隔（可留空）", ref blocked, 128))
-        {
-            s.BlockedNames = blocked;
-            _configuration.Save();
-        }
-
-        // ── 刚出生保护期（现场可调）──
-        ImGui.Spacing();
-        ImGui.TextUnformatted("刚出生保护期");
-
-        ImGui.SetNextItemWidth(320);
-        var settle = s.SettleFrames;
-        if (ImGui.SliderInt($"召唤后等多久再动手（帧，60 帧≈1 秒）##settle{kind}", ref settle, 0, 900))
-        {
-            s.SettleFrames = settle;
-            _configuration.Save();
-        }
-
-        ImGui.TextDisabled("崩溃现场实锤：宝石兽的绘制对象在 14:42:09.494 刚创建，"
-                          + "我们 .556 跟踪、.558 就重建了它 —— 只隔 64 毫秒，随后崩溃。");
-        ImGui.TextDisabled("陆行鸟搭档从不崩，是因为它早就存在。调 0 = 立刻动手（快但容易崩）。");
-
-        if (exact)
-            ImGui.TextDisabled($"当前只处理：{s.BaseNames}（名字必须完全一致）");
-        else
-            ImGui.TextColored(new Vector4(1f, 0.7f, 0.2f, 1f),
-                              "⚠️ 已关闭换色屏蔽：所有变种都会尝试拟人化，换色可能会让游戏崩溃。");
-
-        EndGroup();
-    }
-
-    /// <summary>NPC 类目标的诊断区：陆行鸟看跟随关系，召唤物看 OwnerId。</summary>
+    /// <summary>陆行鸟搭档的诊断区：看它是否跟着你。</summary>
     private void DrawNpcTargetProbeSection(TargetKind kind)
     {
-        var isChocobo = kind == TargetKind.ChocoboPartner;
-
-        BeginGroup(isChocobo ? "不知道搭档的名字 / ID？" : "召唤它之后诊断一下",
-                   isChocobo
-                       ? "召唤出陆行鸟搭档后点下面的按钮，照着列表填名字最稳。"
-                       : "先在游戏里把它召唤出来，再点下面的按钮。列表会标出哪些 NPC 的 OwnerId 等于你的 ContentId。");
+        BeginGroup("不知道搭档的名字 / ID？",
+                   "召唤出陆行鸟搭档后点下面的按钮，照着列表填名字最稳。");
 
         if (ImGui.Button($"探测身边的候选（{kind.DisplayName()}）"))
             Plugin.Chat.Print($"[MinionHumanizer] {kind.DisplayName()} 候选：\n" + BuildNpcTargetReport(kind));
 
-        ImGui.TextDisabled(isChocobo
-            ? "认领判据：跟随你 → 认；明确跟着别人 → 跳过。列表里也会列出坐骑（骑乘中的坐骑同样是 NPC actor）。"
-            : "只有「OwnerId = 我的」那一行才会被处理。");
+        ImGui.TextDisabled("认领判据：跟随你 → 认；明确跟着别人 → 跳过。列表里也会列出坐骑（骑乘中的坐骑同样是 NPC actor）。");
 
         EndGroup();
     }
 
-    /// <summary>列出身边 NPC 类 actor。召唤物按 OwnerId 判归属，陆行鸟按「是否跟随你」判。</summary>
+    /// <summary>列出身边 NPC 类 actor。陆行鸟按「是否跟随你」判。</summary>
     private string BuildNpcTargetReport(TargetKind kind)
     {
         var player = Plugin.ObjectTable.LocalPlayer;
         if (player is null)
             return "（本地玩家尚未加载）";
 
-        var myContentId  = Plugin.PlayerState.ContentId;
-        var myObjectId   = player.GameObjectId;   // ⚠️ OwnerId 比对用的是这个
-        var settings    = _configuration.SettingsFor(kind);
-        var sb          = new System.Text.StringBuilder();
-
-        sb.AppendLine($"你的 GameObjectId = {myObjectId}（召唤物归属比对用这个）｜ContentId = {myContentId}");
-
-        if (myObjectId == 0 && kind != TargetKind.ChocoboPartner)
-            sb.AppendLine("⚠️ 读不到 GameObjectId —— 这种情况下插件不会处理任何召唤物（无法确认归属）。");
+        var myObjectId = player.GameObjectId;
+        var settings   = _configuration.SettingsFor(kind);
+        var sb         = new System.Text.StringBuilder();
 
         var count = 0;
         foreach (var obj in Plugin.ObjectTable)
@@ -440,18 +312,10 @@ public sealed class ConfigWindow : Window
             if (distance > 40f)
                 continue;
 
-            var isChocobo = kind == TargetKind.ChocoboPartner;
+            var mine = myObjectId != 0 && obj.TargetObjectId == myObjectId;
+            var hit  = settings is not null && settings.Matches(obj.Name.TextValue);
 
-            // 召唤物：OwnerId 就是主人 ContentId。
-            // 陆行鸟：OwnerId 不是，所以看它「跟着谁」——本地玩家就是主人。
-            var mine = isChocobo
-                ? obj.TargetObjectId != 0 && obj.TargetObjectId == myObjectId
-                : myObjectId != 0 && obj.OwnerId == myObjectId;
-
-            var hit = settings is not null && settings.Matches(obj.Name.TextValue);
-
-            sb.AppendLine($"· {obj.Name.TextValue}｜ID={obj.BaseId}｜{distance:0.0} yalm"
-                        + (isChocobo ? $"｜跟随={obj.TargetObjectId}" : $"｜OwnerId={obj.OwnerId}")
+            sb.AppendLine($"· {obj.Name.TextValue}｜ID={obj.BaseId}｜{distance:0.0} yalm｜跟随={obj.TargetObjectId}"
                         + (mine ? "｜✅ 认领" : "｜")
                         + (hit ? "｜关键字命中" : "｜关键字不匹配"));
 
@@ -464,7 +328,7 @@ public sealed class ConfigWindow : Window
 
     private void DrawAppearanceSection(TargetKind kind)
     {
-        // 宠物的设置直接存在 Configuration 上；召唤物有一份独立的 SummonSettings。
+        // 宠物的设置直接存在 Configuration 上；陆行鸟搭档有一份独立的 ChocoboSettings。
         // 全 UI 只有这一个分支点，新增类别不用改这里。
         var s     = _configuration.SettingsFor(kind);
         var isPet = s is null;
@@ -492,15 +356,12 @@ public sealed class ConfigWindow : Window
         }
         else
         {
-            // 召唤物用<b>自己那份</b>开关；宠物与陆行鸟沿用全局的。
-            var use = s is Core.SummonSettings summon
-                ? summon.UseGlamourer
-                : _configuration.UseGlamourerDesign;
+            // 宠物与陆行鸟沿用同一个 Glamourer 设计开关（设计本身可各自独立）。
+            var use = _configuration.UseGlamourerDesign;
 
             if (ImGui.Checkbox($"使用 Glamourer 设计##gl{kind}", ref use))
             {
-                if (s is Core.SummonSettings sm) sm.UseGlamourer = use;
-                else                      _configuration.UseGlamourerDesign = use;
+                _configuration.UseGlamourerDesign = use;
 
                 _configuration.Save();
                 _service.RequestReapply("切换 Glamourer 设计开关");
@@ -602,21 +463,18 @@ public sealed class ConfigWindow : Window
 
     private void DrawVisualSection(TargetKind kind)
     {
-        // ⚠️ 关键：不要 `as Core.SummonSettings`。
-        // 陆行鸟搭档是 ChocoboSettings，强转 SummonSettings 会得到 null，
-        // 于是被误判成「宠物」，那一栏的滑块会写进宠物的顶层字段
-        // （GroundOffsetY / VisualScale / UseVisualCorrection）—— 表现就是
-        // 「陆行鸟那边的视觉修正参数跑去影响宠物」。这里用基类拿引用，
-        // 仅靠 kind == Minion 判断「宠物走顶层字段」。
+        // 陆行鸟搭档是 ChocoboSettings，必须用基类拿引用；
+        // 仅靠 kind == Minion 判断「宠物走顶层字段」（GroundOffsetY / VisualScale / UseVisualCorrection），
+        // 其余类别写各自的 TargetSettings，互不影响。
         var s     = _configuration.SettingsFor(kind);
         var isPet = kind == TargetKind.Minion;
 
         BeginGroup(isPet ? "视觉修正 · 宠物" : $"视觉修正 · {kind.DisplayName()}",
                    "纯渲染层，随时可归零。骑乘中会自动停用。");
 
-        // 每个类别（含宠物与陆行鸟搭档）都有自己可见可控的「启用视觉修正」开关：
+        // 每个类别都有自己可见可控的「启用视觉修正」开关：
         //   · 宠物 → 顶层 UseVisualCorrection
-        //   · 其余（陆行鸟搭档 / 宝石兽 / 小仙女）→ 各自 TargetSettings.UseVisual
+        //   · 陆行鸟搭档 → 自己的 TargetSettings.UseVisual
         // 这个开关只控制"是否真写入修正值"（应用层 GetVisualEnabled 生效），
         // 不折叠界面——陆行鸟搭档的那一栏始终可见。
         var visualOn = _configuration.GetVisualEnabled(kind);
@@ -625,13 +483,6 @@ public sealed class ConfigWindow : Window
             if (isPet) _configuration.UseVisualCorrection = visualOn;
             else if (s is not null) s.UseVisual = visualOn;
             _configuration.Save();
-        }
-
-        // 召唤物恒为开启（历史行为：补偿为 0 会导致悬浮），它的开关无效，需说明白。
-        if (s is Core.SummonSettings)
-        {
-            ImGui.SameLine();
-            ImGui.TextDisabled("（召唤物恒为开启）");
         }
 
         // 宠物走顶层字段；其余类别（含陆行鸟搭档）各用各的 TargetSettings，互不影响。
@@ -645,11 +496,11 @@ public sealed class ConfigWindow : Window
         // （由 GetVisualEnabled 在应用层生效），而不是把界面藏起来。
         var offset = _configuration.GetGroundOffset(kind);
         ImGui.SetNextItemWidth(240);
-        // 范围放宽到 -6~+2：召唤物变成人形后需要的下沉量与宠物不是一个量级，
-        // 原来上限只有 -3，某些召唤物根本拉不到位（表现为"怎么调都还浮"）。
+        // 范围放宽到 -6~+2：不同模型变成人形后需要的下沉量不在一个量级，
+        // 原来上限只有 -3，有些模型根本拉不到位（表现为"怎么调都还浮"）。
         if (ImGui.SliderFloat("贴地补偿 (yalm)", ref offset, -6f, 2f, "%.2f"))
         {
-            // 每个类别各写各的（召唤物写自己的 SummonSettings，互不影响）。
+            // 每个类别各写各的（陆行鸟搭档写自己的 ChocoboSettings，与宠物互不影响）。
             if (isPet) _configuration.GroundOffsetY = offset;
             else       s.GroundOffsetY           = offset;
             _configuration.Save();
@@ -724,7 +575,7 @@ public sealed class ConfigWindow : Window
         CurrentValue("贴地 / 缩放倍率",
             $"{_configuration.GetGroundOffset(kind):0.00} / ×{_configuration.GetVisualScaleValue(kind):0.00}");
         ImGui.TextDisabled("倍率 1.00 = 游戏原始体型（严格还原，不会残留上一次的尺寸）。");
-        ImGui.TextDisabled("目标 = 绘制位置相对 actor 的下沉量。召唤物站在地上，0 就是脚踩地面；飞行宠物才需要负值抵消悬浮。");
+        ImGui.TextDisabled("目标 = 绘制位置相对 actor 的下沉量。站在地上 0 就是脚踩地面，飞行宠物才需要负值抵消悬浮。");
         EndGroup();
     }
 
@@ -826,15 +677,9 @@ public sealed class ConfigWindow : Window
     {
         _emotes ??= LoadEmotes();
 
-        var targets= new[] { TargetKind.Minion, TargetKind.ChocoboPartner, TargetKind.Carbuncle, TargetKind.Fairy };
-        var labels = new[] { "宠物", "陆行鸟搭档", "宝石兽", "小仙女" };
-        var index  = _emoteTarget switch
-        {
-            TargetKind.ChocoboPartner => 1,
-            TargetKind.Carbuncle      => 2,
-            TargetKind.Fairy          => 3,
-            _                          => 0,
-        };
+        var targets = new[] { TargetKind.Minion, TargetKind.ChocoboPartner };
+        var labels  = new[] { "宠物", "陆行鸟搭档" };
+        var index   = _emoteTarget == TargetKind.ChocoboPartner ? 1 : 0;
 
         ImGui.SetNextItemWidth(180);
         if (ImGui.Combo("播放给", ref index, labels, labels.Length))
